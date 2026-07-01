@@ -173,6 +173,68 @@
           </div>
         </el-card>
 
+        <!-- RAG 智能问答 -->
+        <el-card class="panel-card rag-panel">
+          <template #header>
+            <div class="rag-header">
+              <span class="panel-title">RAG 智能问答</span>
+              <el-tag size="small" :type="ragDocumentCount > 0 ? 'success' : 'warning'">
+                {{ ragDocumentCount }} 节点已索引
+              </el-tag>
+            </div>
+          </template>
+
+          <div class="rag-toolbar">
+            <el-button
+              size="small"
+              :loading="ragReindexing"
+              @click="handleRagReindex"
+              v-if="!isElderly"
+            >
+              重建向量索引
+            </el-button>
+            <el-button size="small" text @click="clearRagChat">清空对话</el-button>
+          </div>
+
+          <div class="rag-messages" ref="ragMessagesRef">
+            <div v-if="ragMessages.length === 0" class="rag-empty">
+              基于 GCN 知识图谱向量化检索，可提问如：「感冒有哪些症状？可以用什么药？」
+            </div>
+            <div
+              v-for="(msg, index) in ragMessages"
+              :key="index"
+              :class="['rag-message', msg.role]"
+            >
+              <div class="rag-message-role">{{ msg.role === 'user' ? '我' : '助手' }}</div>
+              <div class="rag-message-content">{{ msg.content }}</div>
+            </div>
+            <div v-if="ragLoading" class="rag-message assistant">
+              <div class="rag-message-role">助手</div>
+              <div class="rag-message-content rag-loading">正在检索知识图谱并生成回答...</div>
+            </div>
+          </div>
+
+          <div class="rag-input-area">
+            <el-input
+              v-model="ragQuestion"
+              type="textarea"
+              :rows="2"
+              placeholder="输入医疗知识问题..."
+              @keydown.enter.exact.prevent="sendRagQuestion"
+              :disabled="ragLoading"
+            />
+            <el-button
+              type="primary"
+              :loading="ragLoading"
+              :disabled="!ragQuestion.trim()"
+              @click="sendRagQuestion"
+              class="rag-send-btn"
+            >
+              提问
+            </el-button>
+          </div>
+        </el-card>
+
         <!-- 节点详情 -->
         <el-card class="panel-card" v-if="selectedNode">
           <template #header>
@@ -483,7 +545,10 @@ import {
   addMedicineToDisease,
   removeSymptomFromDisease,
   removeMedicineFromDisease,
-  recommendMedicinesBySymptom
+  recommendMedicinesBySymptom,
+  ragQuery,
+  ragReindex,
+  ragStatus
 } from '@/api/knowledgeGraph';
 
 const graph = ref(null);
@@ -502,6 +567,14 @@ const selectedCategories = ref(['疾病', '症状', '用药']);
 const layoutType = ref('force');
 const selectedNode = ref(null);
 const relatedNodes = ref([]);
+
+// RAG 问答
+const ragQuestion = ref('');
+const ragLoading = ref(false);
+const ragReindexing = ref(false);
+const ragDocumentCount = ref(0);
+const ragMessages = ref([]);
+const ragMessagesRef = ref(null);
 
 // 对话框控制
 const showAddNodeDialog = ref(false);
@@ -998,6 +1071,7 @@ const deleteSelectedNode = async () => {
     ElMessage.success('节点删除成功');
     selectedNode.value = null;
     await loadData();
+    refreshRagStatusLater();
   } catch (error) {
     if (error !== 'cancel') {
       console.error('删除节点失败:', error);
@@ -1033,6 +1107,7 @@ const addNode = async () => {
     ElMessage.success('节点添加成功');
     showAddNodeDialog.value = false;
     await loadData();
+    refreshRagStatusLater();
   } catch (error) {
     console.error('添加节点失败:', error);
     ElMessage.error('添加节点失败，请稍后重试');
@@ -1066,6 +1141,7 @@ const updateNode = async () => {
     showEditNodeDialog.value = false;
     selectedNode.value = null;
     await loadData();
+    refreshRagStatusLater();
   } catch (error) {
     console.error('更新节点失败:', error);
     ElMessage.error('更新节点失败，请稍后重试');
@@ -1139,6 +1215,7 @@ const addRelation = async () => {
     ElMessage.success('关系添加成功');
     showAddRelationDialog.value = false;
     await loadData();
+    refreshRagStatusLater();
   } catch (error) {
     console.error('添加关系失败:', error);
     ElMessage.error('添加关系失败，请稍后重试');
@@ -1159,6 +1236,7 @@ const deleteRelation = async () => {
     ElMessage.success('关系删除成功');
     showDeleteRelationDialog.value = false;
     await loadData();
+    refreshRagStatusLater();
   } catch (error) {
     console.error('删除关系失败:', error);
     ElMessage.error('删除关系失败，请稍后重试');
@@ -1269,10 +1347,76 @@ const loadAllNodesData = async () => {
   }
 };
 
+const loadRagStatus = async () => {
+  try {
+    const response = await ragStatus();
+    ragDocumentCount.value = response.data?.documentCount ?? 0;
+  } catch (error) {
+    console.error('获取 RAG 状态失败:', error);
+  }
+};
+
+const scrollRagToBottom = async () => {
+  await nextTick();
+  if (ragMessagesRef.value) {
+    ragMessagesRef.value.scrollTop = ragMessagesRef.value.scrollHeight;
+  }
+};
+
+const sendRagQuestion = async () => {
+  const question = ragQuestion.value.trim();
+  if (!question || ragLoading.value) return;
+
+  ragMessages.value.push({ role: 'user', content: question });
+  ragQuestion.value = '';
+  ragLoading.value = true;
+  await scrollRagToBottom();
+
+  try {
+    const response = await ragQuery({ question, maxResults: 5 });
+    ragMessages.value.push({ role: 'assistant', content: response.data.answer });
+    if (response.data.documentCount != null) {
+      ragDocumentCount.value = response.data.documentCount;
+    }
+  } catch (error) {
+    console.error('RAG 问答失败:', error);
+    ragMessages.value.push({
+      role: 'assistant',
+      content: error?.message || '问答失败，请确认 DeepSeek API Key 已配置且知识图谱有数据'
+    });
+  } finally {
+    ragLoading.value = false;
+    await scrollRagToBottom();
+  }
+};
+
+const handleRagReindex = async () => {
+  ragReindexing.value = true;
+  try {
+    const response = await ragReindex();
+    ragDocumentCount.value = response.data?.documentCount ?? 0;
+    ElMessage.success(`向量索引重建成功，共 ${ragDocumentCount.value} 个节点`);
+  } catch (error) {
+    console.error('重建向量索引失败:', error);
+    ElMessage.error('重建向量索引失败，请稍后重试');
+  } finally {
+    ragReindexing.value = false;
+  }
+};
+
+const clearRagChat = () => {
+  ragMessages.value = [];
+};
+
+const refreshRagStatusLater = () => {
+  setTimeout(loadRagStatus, 2000);
+};
+
 onMounted(async () => {
   initChart();
   await loadData();
   await loadAllNodesData();
+  await loadRagStatus();
 });
 </script>
 
@@ -1829,6 +1973,86 @@ onMounted(async () => {
   50% {
     transform: translateY(-10px);
   }
+}
+
+/* RAG 问答样式 */
+.rag-panel {
+  margin-top: 16px;
+}
+
+.rag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rag-toolbar {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.rag-messages {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px;
+  margin-bottom: 12px;
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 12px;
+  border: 1px solid rgba(102, 126, 234, 0.12);
+}
+
+.rag-empty {
+  color: #909399;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 12px 4px;
+}
+
+.rag-message {
+  margin-bottom: 12px;
+}
+
+.rag-message.user .rag-message-content {
+  background: linear-gradient(135deg, rgba(102, 126, 234, 0.12) 0%, rgba(118, 75, 162, 0.12) 100%);
+  margin-left: 20px;
+}
+
+.rag-message.assistant .rag-message-content {
+  background: rgba(255, 255, 255, 0.9);
+  margin-right: 20px;
+}
+
+.rag-message-role {
+  font-size: 12px;
+  color: #667eea;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.rag-message-content {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rag-loading {
+  color: #909399;
+  font-style: italic;
+}
+
+.rag-input-area {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rag-send-btn {
+  align-self: flex-end;
 }
 
 /* 推荐功能样式 */

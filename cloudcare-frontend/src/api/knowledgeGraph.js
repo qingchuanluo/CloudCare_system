@@ -232,3 +232,29 @@ export function recommendMedicinesBySymptom(params) {
     }
   })
 }
+
+// ==================== RAG 智能问答 ====================
+
+export function ragQuery(data) {
+  return request({
+    url: '/knowledge-graph/rag/query',
+    method: 'post',
+    data,
+    timeout: 60000
+  })
+}
+
+export function ragReindex() {
+  return request({
+    url: '/knowledge-graph/rag/reindex',
+    method: 'post',
+    timeout: 120000
+  })
+}
+
+export function ragStatus() {
+  return request({
+    url: '/knowledge-graph/rag/status',
+    method: 'get'
+  })
+}

@@ -3,6 +3,9 @@ spring:
   # 环境配置
   profiles:
     active: dev
+  # 本地私密配置（不提交 Git），复制 application-local.yml.example 为 application-local.yml
+  config:
+    import: optional:classpath:application-local.yml
   # 应用名称
   application:
     name: cloudcare-backend
@@ -71,8 +74,8 @@ file:
 
 # 短信配置
 sms:
-  username: uuuding
-  password: cfef28b28d3f4bada9b5420e51b35ff3
+  username: ${SMS_USERNAME:uuuding}
+  password: ${SMS_PASSWORD:}
   api-url: http://api.smsbao.com/sms
   query-url: http://api.smsbao.com/query
   enabled: true
@@ -93,10 +96,20 @@ logging:
     org.springframework: warn
 
 deepseek:
-  api-key: sk-a78ba32fa79c443299eaa7ed4b6d8315
+  api-key: ${DEEPSEEK_API_KEY:}
+
+# LangChain4j RAG 配置
+langchain4j:
+  chat:
+    model: deepseek-chat
+    base-url: https://api.deepseek.com
+  rag:
+    max-results: 5
+    min-score: 0.6
+    auto-ingest-on-startup: true
 
 # Neo4j配置
 neo4j:
   uri: bolt://localhost:7687
   username: neo4j
-  password: wyt603129 # 请替换为您的Neo4j密码
+  password: ${NEO4J_PASSWORD:}

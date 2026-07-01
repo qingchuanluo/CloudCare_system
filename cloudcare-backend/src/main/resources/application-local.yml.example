@@ -1,0 +1,28 @@
+# 本地私密配置模板 — 复制此文件为 application-local.yml 并填入真实值
+# application-local.yml 已被 .gitignore 忽略，不会提交到 Git
+#
+# ⚠️ DeepSeek Key 若曾提交过 Git，请先到 https://platform.deepseek.com/ 作废旧 Key 并生成新 Key
+
+deepseek:
+  api-key: your-new-deepseek-api-key-here
+
+neo4j:
+  password: your-neo4j-password-here
+
+sms:
+  password: your-smsbao-password-here
+
+spring:
+  datasource:
+    password: your-mysql-password-here
+
+cloudcare:
+  jwt:
+    secret: your-jwt-secret-at-least-32-chars
+
+# 也可通过环境变量配置（任选其一）：
+#   DEEPSEEK_API_KEY=sk-xxx
+#   NEO4J_PASSWORD=xxx
+#   SMS_PASSWORD=xxx
+#   MYSQL_PASSWORD=xxx
+#   JWT_SECRET=xxx

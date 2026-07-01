@@ -4,6 +4,7 @@ import com.cloudcare.api.deepseek.model.ChatMessage;
 import com.cloudcare.api.deepseek.model.DeepSeekRequest;
 import com.cloudcare.api.deepseek.model.DeepSeekResponse;
 import com.cloudcare.common.Result;
+import com.cloudcare.config.DeepSeekProperties;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import lombok.extern.slf4j.Slf4j;
@@ -12,7 +13,7 @@ import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
@@ -26,8 +27,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequestMapping("/api/deepseek")
 public class DeepSeekController {
 
-    @Value("${deepseek.api-key}")
-    private String deepSeekApiKey;
+    @Autowired
+    private DeepSeekProperties deepSeekProperties;
 
     private final Gson gson = new GsonBuilder().serializeNulls().create();
 
@@ -36,6 +37,10 @@ public class DeepSeekController {
 
     @PostMapping("/chat")
     public Result<DeepSeekResponse> chat(@RequestBody DeepSeekRequest deepSeekRequest) {
+        if (!deepSeekProperties.isConfigured()) {
+            return Result.error("DeepSeek API Key 未配置，请设置环境变量 DEEPSEEK_API_KEY 或 application-local.yml");
+        }
+
         String sessionId = deepSeekRequest.getSessionId();
         if (sessionId == null || sessionId.isEmpty()) {
             return Result.error("Missing sessionId");
@@ -69,7 +74,7 @@ public class DeepSeekController {
 
             httpPost.setHeader("Content-Type", "application/json");
             httpPost.setHeader("Accept", "application/json");
-            httpPost.setHeader("Authorization", "Bearer " + deepSeekApiKey);
+            httpPost.setHeader("Authorization", "Bearer " + deepSeekProperties.getApiKey());
 
             return httpClient.execute(httpPost, response -> {
                 int statusCode = response.getCode();
