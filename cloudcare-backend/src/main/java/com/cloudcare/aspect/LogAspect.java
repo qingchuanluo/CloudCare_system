@@ -249,7 +249,7 @@ public class LogAspect {
             // 设置异常信息
             if (e != null) {
                 systemLog.setStackTrace(e.getMessage());
-                systemLog.setLevel("ERROR");
+                systemLog.setLevel("ERROR");  
             } else {
                 systemLog.setLevel("INFO");
             }

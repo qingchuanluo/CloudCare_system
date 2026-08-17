@@ -53,7 +53,7 @@ const routes = [
     children: [
       {
         path: '',
-        component: () => import('@/views/dashboard/elderly-assessment.vue')
+        component: () => import('@/views/health/assessment/index.vue')
       }
     ]
   },

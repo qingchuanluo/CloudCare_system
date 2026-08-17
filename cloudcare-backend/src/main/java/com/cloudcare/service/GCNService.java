@@ -1,6 +1,8 @@
 package com.cloudcare.service;
 
 import com.cloudcare.entity.*;
+import dev.langchain4j.data.document.Document;
+import dev.langchain4j.data.document.Metadata;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -340,5 +342,73 @@ public class GCNService {
                 .sorted((a, b) -> Double.compare(b.getSimilarity(), a.getSimilarity()))
                 .limit(topK)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 将 GCN 知识图谱节点转换为 LangChain4j 文档，供向量化与 RAG 检索使用
+     */
+    public List<Document> buildGcnDocuments() {
+        Map<String, GCNNode> gcnGraph = buildGCNGraph();
+        List<Document> documents = new ArrayList<>();
+
+        for (GCNNode node : gcnGraph.values()) {
+            String text = buildNodeDocumentText(node);
+            Metadata metadata = Metadata.from("nodeId", node.id)
+                    .put("nodeType", node.type)
+                    .put("nodeName", resolveNodeName(node));
+
+            documents.add(Document.from(text, metadata));
+        }
+
+        return documents;
+    }
+
+    private String buildNodeDocumentText(GCNNode node) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("[").append(node.type).append("] ").append(resolveNodeName(node)).append("\n");
+
+        if (node.entity instanceof Medicine medicine) {
+            appendIfPresent(sb, "描述", medicine.getDescription());
+            appendIfPresent(sb, "剂量", medicine.getDosage());
+            appendIfPresent(sb, "用药频率", medicine.getFrequency());
+            appendIfPresent(sb, "副作用", medicine.getSideEffects());
+            appendRelatedNodes(sb, "治疗疾病", node.neighbors, "Disease");
+        } else if (node.entity instanceof Disease disease) {
+            appendIfPresent(sb, "描述", disease.getDescription());
+            appendRelatedNodes(sb, "相关症状", node.neighbors, "Symptom");
+            appendRelatedNodes(sb, "可用药物", node.neighbors, "Medicine");
+        } else if (node.entity instanceof Symptom) {
+            appendRelatedNodes(sb, "可能关联疾病", node.neighbors, "Disease");
+        }
+
+        sb.append("GCN节点ID: ").append(node.id);
+        return sb.toString();
+    }
+
+    private void appendIfPresent(StringBuilder sb, String label, String value) {
+        if (value != null && !value.isBlank()) {
+            sb.append(label).append(": ").append(value).append("\n");
+        }
+    }
+
+    private void appendRelatedNodes(StringBuilder sb, String label, List<GCNNode> neighbors, String type) {
+        String related = neighbors.stream()
+                .filter(n -> type.equals(n.type))
+                .map(this::resolveNodeName)
+                .collect(Collectors.joining("、"));
+        if (!related.isEmpty()) {
+            sb.append(label).append(": ").append(related).append("\n");
+        }
+    }
+
+    private String resolveNodeName(GCNNode node) {
+        if (node.entity instanceof Medicine medicine) {
+            return medicine.getName();
+        } else if (node.entity instanceof Disease disease) {
+            return disease.getName();
+        } else if (node.entity instanceof Symptom symptom) {
+            return symptom.getName();
+        }
+        return node.id;
     }
 }

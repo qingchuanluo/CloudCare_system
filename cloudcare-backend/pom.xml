@@ -23,6 +23,10 @@
         <fastjson.version>2.0.32</fastjson.version>
         <hutool.version>5.8.20</hutool.version>
         <knife4j.version>4.1.0</knife4j.version>
+        <langchain4j.version>0.36.2</langchain4j.version>
+        <!-- DJL 版本需与 LangChain4j 0.36.2 依赖的 DJL 0.30.0 保持一致，否则运行期 NoSuchMethodError -->
+        <djl.version>0.30.0</djl.version>
+        <pytorch.native.version>2.4.0</pytorch.native.version>
     </properties>
     
     <dependencies>
@@ -51,17 +55,17 @@
         <dependency>
             <groupId>ai.djl</groupId>
             <artifactId>api</artifactId>
-            <version>0.25.0</version>
+            <version>${djl.version}</version>
         </dependency>
         <dependency>
             <groupId>ai.djl.pytorch</groupId>
             <artifactId>pytorch-engine</artifactId>
-            <version>0.25.0</version>
+            <version>${djl.version}</version>
         </dependency>
         <dependency>
             <groupId>ai.djl.pytorch</groupId>
             <artifactId>pytorch-native-cpu</artifactId>
-            <version>1.13.1</version>
+            <version>${pytorch.native.version}</version>
         </dependency>
 
         <!-- Spring Data Neo4j -->
@@ -166,6 +170,23 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <version>2.15.2</version>
+        </dependency>
+
+        <!-- LangChain4j - RAG -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-open-ai</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-embeddings-all-minilm-l6-v2-q</artifactId>
+            <version>${langchain4j.version}</version>
         </dependency>
 
         <!-- Lombok -->

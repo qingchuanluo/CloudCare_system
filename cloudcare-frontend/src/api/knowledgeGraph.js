@@ -244,6 +244,16 @@ export function ragQuery(data) {
   })
 }
 
+// 纯向量检索（不调用大模型），返回知识依据与相似度得分，用于证据预览
+export function ragSearch(data) {
+  return request({
+    url: '/knowledge-graph/rag/search',
+    method: 'post',
+    data,
+    timeout: 30000
+  })
+}
+
 export function ragReindex() {
   return request({
     url: '/knowledge-graph/rag/reindex',

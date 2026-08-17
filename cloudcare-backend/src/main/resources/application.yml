@@ -98,15 +98,22 @@ logging:
 deepseek:
   api-key: ${DEEPSEEK_API_KEY:}
 
-# LangChain4j RAG 配置
+# LangChain4j RAG 配置（大模型幻觉治理：向量检索 + 上下文注入）
 langchain4j:
   chat:
     model: deepseek-chat
     base-url: https://api.deepseek.com
   rag:
+    # 单次检索返回的最大知识片段数
     max-results: 5
+    # 相似度最低阈值，低于该值视为无相关知识（触发幻觉治理兜底，不调用大模型）
     min-score: 0.6
+    # 启动时自动向量化知识库
     auto-ingest-on-startup: true
+    # 是否将内置医疗健康知识库并入向量索引
+    include-medical-kb: true
+    # 向量库持久化文件路径（相对后端运行目录），留空则纯内存
+    store-path: data/rag-embedding-store.json
 
 # Neo4j配置
 neo4j:

@@ -173,13 +173,13 @@
           </div>
         </el-card>
 
-        <!-- RAG 智能问答 -->
+        <!-- RAG 智能问答（大模型幻觉治理：知识增强问答） -->
         <el-card class="panel-card rag-panel">
           <template #header>
             <div class="rag-header">
               <span class="panel-title">RAG 智能问答</span>
-              <el-tag size="small" :type="ragDocumentCount > 0 ? 'success' : 'warning'">
-                {{ ragDocumentCount }} 节点已索引
+              <el-tag size="small" :type="ragKnowledgeBaseSize > 0 ? 'success' : 'warning'">
+                {{ ragKnowledgeBaseSize }} 文档已索引
               </el-tag>
             </div>
           </template>
@@ -193,12 +193,16 @@
             >
               重建向量索引
             </el-button>
+            <el-checkbox v-model="ragSearchOnly" size="small" class="rag-search-only">
+              仅检索（不生成回答）
+            </el-checkbox>
             <el-button size="small" text @click="clearRagChat">清空对话</el-button>
           </div>
 
           <div class="rag-messages" ref="ragMessagesRef">
             <div v-if="ragMessages.length === 0" class="rag-empty">
-              基于 GCN 知识图谱向量化检索，可提问如：「感冒有哪些症状？可以用什么药？」
+              基于医疗知识库（知识图谱 + 内置健康知识）向量化检索，回答仅依据检索到的知识生成、不编造。
+              可提问如：「高血压日常要注意什么？」「感冒有哪些症状？可以用什么药？」
             </div>
             <div
               v-for="(msg, index) in ragMessages"
@@ -207,10 +211,37 @@
             >
               <div class="rag-message-role">{{ msg.role === 'user' ? '我' : '助手' }}</div>
               <div class="rag-message-content">{{ msg.content }}</div>
+
+              <!-- 引用依据（可信度追溯） -->
+              <div v-if="msg.sources && msg.sources.length" class="rag-citations">
+                <div class="rag-citations-header" @click="msg.citationsExpanded = !msg.citationsExpanded">
+                  <i class="el-icon-document"></i>
+                  <span class="rag-citations-title">
+                    引用 {{ msg.sources.length }} 条知识库依据<template v-if="msg.bestScore"> · 最佳相似度 {{ Number(msg.bestScore).toFixed(4) }}</template>
+                  </span>
+                  <i :class="msg.citationsExpanded ? 'el-icon-arrow-up' : 'el-icon-arrow-down'" class="rag-citations-toggle"></i>
+                </div>
+                <div v-if="msg.citationsExpanded" class="rag-citations-list">
+                  <div v-for="(src, i) in msg.sources" :key="i" class="rag-citation-item">
+                    <div class="rag-citation-title">
+                      <el-tag size="mini" :type="sourceTagType(src.nodeType)">{{ sourceTypeLabel(src.nodeType) }}</el-tag>
+                      <span class="rag-citation-name">{{ src.nodeName || '未命名' }}</span>
+                      <span class="rag-citation-score">相似度 {{ Number(src.score).toFixed(4) }}</span>
+                    </div>
+                    <div class="rag-citation-text">{{ src.text }}</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 无相关知识提示（幻觉治理） -->
+              <div v-else-if="msg.role === 'assistant' && msg.hasRelevantKnowledge === false" class="rag-no-knowledge">
+                <i class="el-icon-warning-outline"></i>
+                未在知识库中检索到相关依据，为避免编造已拒绝回答
+              </div>
             </div>
             <div v-if="ragLoading" class="rag-message assistant">
               <div class="rag-message-role">助手</div>
-              <div class="rag-message-content rag-loading">正在检索知识图谱并生成回答...</div>
+              <div class="rag-message-content rag-loading">正在检索知识库并生成回答...</div>
             </div>
           </div>
 
@@ -230,7 +261,7 @@
               @click="sendRagQuestion"
               class="rag-send-btn"
             >
-              提问
+              {{ ragSearchOnly ? '检索' : '提问' }}
             </el-button>
           </div>
         </el-card>
@@ -547,6 +578,7 @@ import {
   removeMedicineFromDisease,
   recommendMedicinesBySymptom,
   ragQuery,
+  ragSearch,
   ragReindex,
   ragStatus
 } from '@/api/knowledgeGraph';
@@ -572,9 +604,26 @@ const relatedNodes = ref([]);
 const ragQuestion = ref('');
 const ragLoading = ref(false);
 const ragReindexing = ref(false);
+const ragSearchOnly = ref(false);
 const ragDocumentCount = ref(0);
+const ragKnowledgeBaseSize = ref(0);
 const ragMessages = ref([]);
 const ragMessagesRef = ref(null);
+
+// 知识来源类型标签
+const sourceTypeLabel = (type) => ({
+  Disease: '疾病',
+  Symptom: '症状',
+  Medicine: '用药',
+  MedicalKnowledge: '知识库'
+}[type] || type || '知识');
+
+const sourceTagType = (type) => ({
+  Disease: 'danger',
+  Symptom: 'warning',
+  Medicine: 'success',
+  MedicalKnowledge: 'primary'
+}[type] || 'info');
 
 // 对话框控制
 const showAddNodeDialog = ref(false);
@@ -1351,6 +1400,7 @@ const loadRagStatus = async () => {
   try {
     const response = await ragStatus();
     ragDocumentCount.value = response.data?.documentCount ?? 0;
+    ragKnowledgeBaseSize.value = response.data?.knowledgeBaseSize ?? ragDocumentCount.value;
   } catch (error) {
     console.error('获取 RAG 状态失败:', error);
   }
@@ -1373,16 +1423,44 @@ const sendRagQuestion = async () => {
   await scrollRagToBottom();
 
   try {
-    const response = await ragQuery({ question, maxResults: 5 });
-    ragMessages.value.push({ role: 'assistant', content: response.data.answer });
-    if (response.data.documentCount != null) {
-      ragDocumentCount.value = response.data.documentCount;
+    if (ragSearchOnly.value) {
+      // 仅检索模式：不调用大模型，展示检索证据
+      const response = await ragSearch({ question, maxResults: 5 });
+      const sources = response.data?.sources ?? [];
+      ragMessages.value.push({
+        role: 'assistant',
+        content: sources.length
+          ? `共检索到 ${sources.length} 条相关知识依据（仅检索模式，未生成回答）：`
+          : '未在知识库中检索到相关资料',
+        sources,
+        hasRelevantKnowledge: sources.length > 0,
+        bestScore: sources.length ? sources[0].score : 0
+      });
+      if (response.data?.knowledgeBaseSize != null) {
+        ragKnowledgeBaseSize.value = response.data.knowledgeBaseSize;
+      }
+    } else {
+      const response = await ragQuery({ question, maxResults: 5 });
+      const data = response.data || {};
+      ragMessages.value.push({
+        role: 'assistant',
+        content: data.answer || '（无回答）',
+        sources: data.sources || [],
+        hasRelevantKnowledge: !!data.hasRelevantKnowledge,
+        bestScore: data.bestScore || 0
+      });
+      if (data.documentCount != null) {
+        ragDocumentCount.value = data.documentCount;
+      }
+      if (data.knowledgeBaseSize != null) {
+        ragKnowledgeBaseSize.value = data.knowledgeBaseSize;
+      }
     }
   } catch (error) {
     console.error('RAG 问答失败:', error);
     ragMessages.value.push({
       role: 'assistant',
-      content: error?.message || '问答失败，请确认 DeepSeek API Key 已配置且知识图谱有数据'
+      content: error?.message || '问答失败，请确认 DeepSeek API Key 已配置且知识库有数据'
     });
   } finally {
     ragLoading.value = false;
@@ -1395,7 +1473,8 @@ const handleRagReindex = async () => {
   try {
     const response = await ragReindex();
     ragDocumentCount.value = response.data?.documentCount ?? 0;
-    ElMessage.success(`向量索引重建成功，共 ${ragDocumentCount.value} 个节点`);
+    ragKnowledgeBaseSize.value = response.data?.knowledgeBaseSize ?? ragDocumentCount.value;
+    ElMessage.success(`向量索引重建成功，知识库共 ${ragKnowledgeBaseSize.value} 个文档`);
   } catch (error) {
     console.error('重建向量索引失败:', error);
     ElMessage.error('重建向量索引失败，请稍后重试');
@@ -2053,6 +2132,103 @@ onMounted(async () => {
 
 .rag-send-btn {
   align-self: flex-end;
+}
+
+/* RAG 引用依据（可信度追溯）样式 */
+.rag-search-only {
+  margin-right: auto;
+  margin-left: 8px;
+}
+
+.rag-citations {
+  margin: 6px 20px 0 0;
+  border-radius: 10px;
+  border: 1px dashed rgba(102, 126, 234, 0.35);
+  background: rgba(102, 126, 234, 0.04);
+  overflow: hidden;
+}
+
+.rag-citations-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #667eea;
+  user-select: none;
+}
+
+.rag-citations-header:hover {
+  background: rgba(102, 126, 234, 0.08);
+}
+
+.rag-citations-title {
+  flex: 1;
+}
+
+.rag-citations-toggle {
+  font-size: 12px;
+}
+
+.rag-citations-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 0 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rag-citation-item {
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(102, 126, 234, 0.12);
+  padding: 8px 10px;
+}
+
+.rag-citation-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.rag-citation-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.rag-citation-score {
+  margin-left: auto;
+  font-size: 11px;
+  color: #909399;
+}
+
+.rag-citation-text {
+  font-size: 12px;
+  color: #606266;
+  line-height: 1.5;
+  max-height: 60px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.rag-no-knowledge {
+  margin: 6px 20px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #e6a23c;
+  background: rgba(230, 162, 60, 0.08);
+  border: 1px dashed rgba(230, 162, 60, 0.4);
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* 推荐功能样式 */

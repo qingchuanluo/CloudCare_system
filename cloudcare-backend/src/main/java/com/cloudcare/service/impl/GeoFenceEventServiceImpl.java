@@ -1,5 +1,6 @@
 package com.cloudcare.service.impl;
 
+import com.alibaba.fastjson2.JSON;
 import com.cloudcare.entity.GeoFence;
 import com.cloudcare.entity.GeoFenceEvent;
 import com.cloudcare.entity.ElderlyProfile;
@@ -11,6 +12,7 @@ import com.cloudcare.service.SmsService;
 import com.cloudcare.config.SystemConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 电子围栏事件服务实现类
@@ -42,12 +45,21 @@ public class GeoFenceEventServiceImpl implements GeoFenceEventService {
     private final SmsService smsService;
     private final ElderlyProfileService elderlyProfileService;
     private final SystemConfig systemConfig;
+    private final StringRedisTemplate stringRedisTemplate;
+
+    private static final String CACHE_KEY_PREFIX = "cloudcare:geo_fence_event:";
+    private static final long CACHE_RECENT_SECONDS = 5;
+    private static final long CACHE_UNREAD_SECONDS = 3;
 
     @Override
     public boolean saveGeoFenceEvent(GeoFenceEvent geoFenceEvent) {
         try {
             geoFenceEvent.setCreateTime(LocalDateTime.now());
-            return geoFenceEventMapper.insert(geoFenceEvent) > 0;
+            boolean saved = geoFenceEventMapper.insert(geoFenceEvent) > 0;
+            if (saved) {
+                evictRecentAndUnreadCaches();
+            }
+            return saved;
         } catch (Exception e) {
             log.error("保存围栏事件记录失败: {}", e.getMessage(), e);
             return false;
@@ -191,7 +203,11 @@ public class GeoFenceEventServiceImpl implements GeoFenceEventService {
     @Override
     public boolean markEventAsRead(Long eventId) {
         try {
-            return geoFenceEventMapper.markEventAsRead(eventId) > 0;
+            boolean updated = geoFenceEventMapper.markEventAsRead(eventId) > 0;
+            if (updated) {
+                evictRecentAndUnreadCaches();
+            }
+            return updated;
         } catch (Exception e) {
             log.error("标记事件为已读失败: {}", e.getMessage(), e);
             return false;
@@ -200,9 +216,26 @@ public class GeoFenceEventServiceImpl implements GeoFenceEventService {
     
     @Override
     public List<com.cloudcare.dto.GeoFenceEventDTO> getUnreadEventsWithElderlyName(Integer limit) {
+        String cacheKey = buildUnreadCacheKey(limit);
+        try {
+            String cached = stringRedisTemplate.opsForValue().get(cacheKey);
+            if (StringUtils.hasText(cached)) {
+                return JSON.parseArray(cached, com.cloudcare.dto.GeoFenceEventDTO.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取未读围栏事件缓存失败: {}", e.getMessage());
+        }
+
         try {
             List<GeoFenceEvent> events = geoFenceEventMapper.getUnreadEvents(limit);
-            return convertToDTO(events);
+            List<com.cloudcare.dto.GeoFenceEventDTO> dtoList = convertToDTO(events);
+            try {
+                stringRedisTemplate.opsForValue()
+                        .set(cacheKey, JSON.toJSONString(dtoList), CACHE_UNREAD_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warn("写入未读围栏事件缓存失败: {}", e.getMessage());
+            }
+            return dtoList;
         } catch (Exception e) {
             log.error("查询未读事件失败: {}", e.getMessage(), e);
             return new java.util.ArrayList<>();
@@ -211,9 +244,26 @@ public class GeoFenceEventServiceImpl implements GeoFenceEventService {
     
     @Override
     public List<com.cloudcare.dto.GeoFenceEventDTO> getRecentEventsWithElderlyName(Integer limit) {
+        String cacheKey = buildRecentCacheKey(limit);
+        try {
+            String cached = stringRedisTemplate.opsForValue().get(cacheKey);
+            if (StringUtils.hasText(cached)) {
+                return JSON.parseArray(cached, com.cloudcare.dto.GeoFenceEventDTO.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取最近围栏事件缓存失败: {}", e.getMessage());
+        }
+
         try {
             List<GeoFenceEvent> events = geoFenceEventMapper.getRecentEvents(limit);
-            return convertToDTO(events);
+            List<com.cloudcare.dto.GeoFenceEventDTO> dtoList = convertToDTO(events);
+            try {
+                stringRedisTemplate.opsForValue()
+                        .set(cacheKey, JSON.toJSONString(dtoList), CACHE_RECENT_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warn("写入最近围栏事件缓存失败: {}", e.getMessage());
+            }
+            return dtoList;
         } catch (Exception e) {
             log.error("查询最近事件失败: {}", e.getMessage(), e);
             return new java.util.ArrayList<>();
@@ -295,6 +345,28 @@ public class GeoFenceEventServiceImpl implements GeoFenceEventService {
             dtoList.add(com.cloudcare.dto.GeoFenceEventDTO.fromEntity(event, elderlyName));
         }
         return dtoList;
+    }
+
+    private String buildUnreadCacheKey(Integer limit) {
+        int safeLimit = limit == null ? 10 : limit;
+        return CACHE_KEY_PREFIX + "unread:limit:" + safeLimit;
+    }
+
+    private String buildRecentCacheKey(Integer limit) {
+        int safeLimit = limit == null ? 10 : limit;
+        return CACHE_KEY_PREFIX + "recent:limit:" + safeLimit;
+    }
+
+    private void evictRecentAndUnreadCaches() {
+        try {
+            Set<String> keys = stringRedisTemplate.keys(CACHE_KEY_PREFIX + "*");
+            if (keys == null || keys.isEmpty()) {
+                return;
+            }
+            stringRedisTemplate.delete(keys);
+        } catch (Exception e) {
+            log.warn("清理围栏事件缓存失败: {}", e.getMessage());
+        }
     }
     
     /**

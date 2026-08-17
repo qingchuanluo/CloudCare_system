@@ -4389,3 +4389,145 @@ GET /api/health/warning/recent/5
   "timestamp": 1628756438000
 }
 ```
+
+## 20. RAG 知识增强问答（大模型幻觉治理）
+
+> 基于 LangChain4j 实现的 RAG（Retrieval-Augmented Generation）知识增强问答：
+> 将 GCN 医疗知识图谱节点与内置医疗健康知识库统一向量化，问答时先做语义检索，
+> 再以「向量检索 → 上下文注入 → 约束生成」链路调用 DeepSeek 大模型，
+> 回答严格基于检索到的知识库内容生成，未命中知识时拒绝回答，并返回引用依据与相似度得分，治理大模型幻觉。
+
+### 20.1 RAG 知识增强问答
+
+- **接口URL**: `/knowledge-graph/rag/query`
+- **请求方式**: POST
+- **接口描述**: 医疗知识增强问答。内部流程：向量检索知识库 → 召回知识片段注入提示词 → DeepSeek 约束生成。未检索到相关知识（低于相似度阈值）时不调用大模型，直接返回兜底拒绝语。
+
+#### 请求参数
+
+| 参数名 | 类型 | 是否必须 | 描述 |
+| ----- | --- | ------- | ---- |
+| question | String | 是 | 用户医疗知识问题 |
+| maxResults | Integer | 否 | 检索返回的最大知识片段数，默认 5 |
+
+#### 请求示例
+
+```json
+{
+  "question": "高血压日常要注意什么？",
+  "maxResults": 5
+}
+```
+
+#### 响应参数（data 部分）
+
+| 参数名 | 类型 | 描述 |
+| ----- | --- | ---- |
+| answer | String | 回答文本；未命中知识时为兜底拒绝语 |
+| sources | Array | 引用知识依据列表（按相似度降序），见 sources 结构 |
+| documentCount | Integer | 已索引的知识图谱节点文档数 |
+| knowledgeBaseSize | Integer | 知识库总文档数（图谱节点 + 内置医疗知识库） |
+| hasRelevantKnowledge | Boolean | 是否检索到相关知识 |
+| bestScore | Double | 最佳命中片段相似度得分 |
+| retrievalTimeMs | Long | 向量检索耗时（毫秒） |
+
+**sources 元素结构**
+
+| 参数名 | 类型 | 描述 |
+| ----- | --- | ---- |
+| text | String | 知识片段文本 |
+| nodeType | String | 来源类型：Disease/Symptom/Medicine/MedicalKnowledge |
+| nodeName | String | 知识条目名称 |
+| nodeId | String | 图谱节点 ID（内置知识库为空） |
+| score | Double | 向量相似度得分 |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "code": 200,
+  "message": "RAG 问答成功",
+  "data": {
+    "answer": "高血压日常防治要点包括：限制食盐摄入每日少于5克，控制体重，戒烟限酒，坚持规律运动，保持心态平和；确诊后应遵医嘱长期规律服药，不可自行停药或减量；建议每日早晚各测一次血压并记录。[1] 以上内容仅供参考，具体用药请以医生意见为准。",
+    "sources": [
+      {
+        "text": "高血压是指在安静状态下多次测量血压……",
+        "nodeType": "MedicalKnowledge",
+        "nodeName": "高血压",
+        "nodeId": "",
+        "score": 0.8321
+      }
+    ],
+    "documentCount": 42,
+    "knowledgeBaseSize": 70,
+    "hasRelevantKnowledge": true,
+    "bestScore": 0.8321,
+    "retrievalTimeMs": 18
+  },
+  "timestamp": 1628756438000
+}
+```
+
+### 20.2 纯向量检索（证据预览）
+
+- **接口URL**: `/knowledge-graph/rag/search`
+- **请求方式**: POST
+- **接口描述**: 仅执行向量检索，不调用大模型。返回检索到的知识依据与相似度得分，用于证据预览、检索质量测试与可信度展示。
+
+#### 请求参数
+
+| 参数名 | 类型 | 是否必须 | 描述 |
+| ----- | --- | ------- | ---- |
+| question | String | 是 | 检索问题 |
+| maxResults | Integer | 否 | 返回条数，默认 5 |
+
+#### 响应示例（data 部分）
+
+```json
+{
+  "question": "感冒可以用什么药？",
+  "sources": [
+    {
+      "text": "普通感冒多由鼻病毒等病毒引起……",
+      "nodeType": "MedicalKnowledge",
+      "nodeName": "普通感冒",
+      "nodeId": "",
+      "score": 0.8012
+    }
+  ],
+  "knowledgeBaseSize": 70
+}
+```
+
+### 20.3 重建向量索引
+
+- **接口URL**: `/knowledge-graph/rag/reindex`
+- **请求方式**: POST
+- **接口描述**: 将 GCN 知识图谱节点与内置医疗健康知识库重新向量化，并持久化向量库到本地文件。知识图谱数据变更后需调用此接口（或重启应用）刷新索引。
+
+#### 响应示例（data 部分）
+
+```json
+{
+  "documentCount": 42,
+  "knowledgeBaseSize": 70,
+  "totalDocuments": 70
+}
+```
+
+### 20.4 查询 RAG 知识库状态
+
+- **接口URL**: `/knowledge-graph/rag/status`
+- **请求方式**: GET
+- **接口描述**: 查询已索引的知识库文档数。
+
+#### 响应示例（data 部分）
+
+```json
+{
+  "documentCount": 42,
+  "knowledgeBaseSize": 70,
+  "kbDocumentCount": 28
+}
+```
